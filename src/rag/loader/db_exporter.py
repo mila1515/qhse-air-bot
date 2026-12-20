@@ -1,41 +1,31 @@
 import os
-import logging
-from sqlalchemy.orm import Session
-from src.db.session import SessionLocal
-from src.db.models import MesureWAQI, AccidentARIA, ArticleCodeTravail
-from src.config import get_settings
 
-# Configuration du logger spécifique pour ce module
-logger = logging.getLogger(__name__)
-settings = get_settings()
+from sqlalchemy.orm import Session
+
+from src.db.models import AccidentARIA, ArticleCodeTravail, MesureWAQI
+from src.db.session import SessionLocal
+from src.monitoring.logger import logger
 
 def ensure_data_dir():
     """
     Vérifie que le dossier de destination src/rag/data/api_data existe.
     Retourne le chemin absolu du dossier.
     """
-    # On remonte de 3 niveaux depuis ce fichier : loader -> rag -> src -> root
-    # Puis on redescend : src -> rag -> data -> api_data
-    # Plus simple : chemin relatif par rapport au fichier actuel
     current_dir = os.path.dirname(os.path.abspath(__file__)) # src/rag/loader
     rag_dir = os.path.dirname(current_dir) # src/rag
     data_dir = os.path.join(rag_dir, "data", "api_data")
     
-    if not os.path.exists(data_dir):
-        os.makedirs(data_dir)
-        logger.info(f"📁 Dossier créé : {data_dir}")
-    
+    os.makedirs(data_dir, exist_ok=True)
     return data_dir
 
 def format_waqi(mesure: MesureWAQI) -> str:
     """Transforme une ligne WAQI en bloc texte structuré."""
     # Construction de la liste des polluants disponibles
     polluants = []
-    if mesure.pm25 is not None: polluants.append(f"PM2.5={mesure.pm25}")
-    if mesure.pm10 is not None: polluants.append(f"PM10={mesure.pm10}")
-    if mesure.no2 is not None: polluants.append(f"NO2={mesure.no2}")
-    if mesure.o3 is not None: polluants.append(f"O3={mesure.o3}")
-    
+    for label, value in (("PM2.5", mesure.pm25), ("PM10", mesure.pm10), ("NO2", mesure.no2), ("O3", mesure.o3)):
+        if value is not None:
+            polluants.append(f"{label}={value}")
+
     polluants_str = ", ".join(polluants) if polluants else "Non spécifié"
 
     return f"""---
@@ -126,6 +116,4 @@ def export_db_to_txt():
         db.close()
 
 if __name__ == "__main__":
-    # Permet de tester le script isolément
-    logging.basicConfig(level=logging.INFO)
     export_db_to_txt()

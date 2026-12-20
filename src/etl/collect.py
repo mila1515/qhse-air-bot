@@ -1,5 +1,5 @@
 """
-COLLECT: Récupère données de 3 sources
+COLLECT: Récupère les données de 4 sources
 - Code du Travail (Scraping CDTN)
 - INRS (Web scraping)
 - ARIA (Open data)
@@ -9,7 +9,7 @@ COLLECT: Récupère données de 3 sources
 import requests
 import pandas as pd
 import time
-from typing import List, Dict
+from typing import List, Optional
 from pathlib import Path
 from bs4 import BeautifulSoup
 from src.monitoring.logger import logger
@@ -25,8 +25,7 @@ class DataCollector:
         self.raw_dir.mkdir(parents=True, exist_ok=True)
     
     # =========================================================================
-    # SOURCE 1: CODE DU TRAVAIL NUMÉRIQUE 
-    # 
+    # SOURCE 1: CODE DU TRAVAIL NUMÉRIQUE
     # =========================================================================
     
     def collect_code_travail(self) -> pd.DataFrame:
@@ -114,12 +113,6 @@ class DataCollector:
         
         return df
 
-    # Méthodes obsolètes (supprimées)
-    # def _get_code_travail_token(self): pass
-    # def _scrape_code_travail_fallback(self): pass
-    # def _get_mock_code_travail_data(self): pass
-
-    
     # =========================================================================
     # SOURCE 2: INRS (Web Scraping)
     # =========================================================================
@@ -223,7 +216,7 @@ class DataCollector:
     # SOURCE 4: WAQI (API Qualité Air)
     # =========================================================================
     
-    def collect_waqi(self, cities: List[str] = None) -> pd.DataFrame:
+    def collect_waqi(self, cities: Optional[List[str]] = None) -> pd.DataFrame:
         """
         Récupère qualité air temps réel pour une liste de villes.
         API: https://aqicn.org/api/
@@ -253,8 +246,13 @@ class DataCollector:
             try:
                 # Utilisation du endpoint search pour trouver la station la plus pertinente ou feed direct
                 # Feed direct est plus simple: feed/:city/?token=:token
-                url = f"https://api.waqi.info/feed/{city}/?token={self.settings.WAQI_API_TOKEN}"
-                response = requests.get(url, timeout=self.settings.SCRAPER_TIMEOUT)
+                # Token passé en paramètre (et jamais loggé : voir le except ci-dessous)
+                url = f"{self.settings.WAQI_BASE_URL}/feed/{city}/"
+                response = requests.get(
+                    url,
+                    params={"token": self.settings.WAQI_API_TOKEN},
+                    timeout=self.settings.SCRAPER_TIMEOUT,
+                )
                 
                 if response.status_code == 200:
                     res_json = response.json()
@@ -284,13 +282,15 @@ class DataCollector:
                         logger.warning(f"  ⚠️ {city}: Erreur API ({res_json.get('data')})")
                         record_etl_error('waqi')
                 else:
-                     logger.warning(f"  ⚠️ {city}: HTTP Error {response.status_code}")
-                     record_etl_error('waqi')
+                    logger.warning(f"  ⚠️ {city}: HTTP Error {response.status_code}")
+                    record_etl_error('waqi')
                 
                 time.sleep(0.5) # Respect rate limits
                      
             except Exception as e:
-                logger.error(f"  ❌ Erreur WAQI {city}: {e}")
+                # Le message des exceptions requests contient l'URL complète, donc le token :
+                # on ne logge que le type d'erreur.
+                logger.error(f"  ❌ Erreur WAQI {city}: {type(e).__name__}")
                 record_etl_error('waqi')
             
         df = pd.DataFrame(data_collected)

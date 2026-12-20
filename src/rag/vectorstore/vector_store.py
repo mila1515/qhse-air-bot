@@ -1,4 +1,5 @@
 import os
+import time
 from typing import List
 from langchain_core.documents import Document
 from langchain_community.vectorstores import FAISS
@@ -21,7 +22,6 @@ class VectorStoreManager:
 
     def create_vectorstore(self, chunks: List[Document]):
         """Crée l'index FAISS à partir des chunks et le sauvegarde localement (avec batching)."""
-        import time
 
         if not chunks:
             logger.warning("⚠️ Aucun chunk à indexer.")
@@ -62,9 +62,7 @@ class VectorStoreManager:
 
             # Sauvegarde
             if vectorstore:
-                if not os.path.exists(self.vectorstore_dir):
-                    os.makedirs(self.vectorstore_dir)
-                    
+                os.makedirs(self.vectorstore_dir, exist_ok=True)
                 vectorstore.save_local(self.vectorstore_dir, self.index_name)
                 logger.info(f"💾 Index FAISS sauvegardé dans {self.vectorstore_dir}")
             else:
@@ -72,7 +70,7 @@ class VectorStoreManager:
             
         except Exception as e:
             logger.error(f"❌ Erreur création VectorStore : {e}")
-            raise e
+            raise
 
     def get_retriever(self, k: int = 3):
         """Charge l'index local et retourne un retriever."""
@@ -95,4 +93,4 @@ class VectorStoreManager:
             
         except Exception as e:
             logger.error(f"❌ Erreur chargement VectorStore : {e}")
-            raise e
+            raise

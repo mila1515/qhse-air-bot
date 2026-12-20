@@ -1,13 +1,14 @@
 import os
 import time
+
 from langchain_openai import ChatOpenAI
 from langchain.chains.combine_documents import create_stuff_documents_chain
 from langchain.chains.retrieval import create_retrieval_chain
 from langchain_core.documents import Document
 from src.db.session import SessionLocal
 from src.db.models import MesureWAQI
-from src.rag.loader.db_exporter import format_waqi
-from src.rag.loader.db_exporter import export_db_to_txt
+from src.config import get_settings
+from src.rag.loader.db_exporter import export_db_to_txt, format_waqi
 from src.rag.loader.document_loader import DocumentLoader
 from src.rag.splitter.text_splitter import DocumentSplitter
 from src.rag.vectorstore.vector_store import VectorStoreManager
@@ -19,9 +20,17 @@ from src.monitoring.logger import logger
 from src.monitoring.metrics import RAG_QUERY_LATENCY, RAG_FALLBACK_COUNT, RAG_RETRIEVAL_SCORE
 
 class RAGPipeline:
+    SUMMARY_KEYWORDS = (
+        "résume", "resume", "synthèse", "synthese", "resumer", "résumer",
+        "synthetiser", "synthétiser", "summary", "summarize",
+    )
+    AIR_QUALITY_KEYWORDS = ("qualité de l'air", "pollution", "waqi", "aqi", "air quality", "indice", "air")
+
     def __init__(self):
         self.chain = None
         self.llm = None
+        self.llm_primary = None
+        self.llm_fallback = None
         self.retriever = None
         self.combine_docs_chain = None
         self.fallback_docs_chain = None
@@ -60,13 +69,10 @@ class RAGPipeline:
 
     def initialize_chain(self):
         """Initialise la chaîne RAG (LLM + Retriever)."""
-        # Recharger les variables d'environnement au cas où elles auraient changé
-        from dotenv import load_dotenv
-        load_dotenv() # Ne pas utiliser override=True pour ne pas écraser les variables CI/CD
-        
-        openai_api_key = os.getenv("OPENAI_API_KEY")
-        deepseek_api_key = os.getenv("DEEPSEEK_API_KEY")
-        
+        settings = get_settings()
+        openai_api_key = settings.OPENAI_API_KEY
+        deepseek_api_key = settings.DEEPSEEK_API_KEY
+
         self.llm_primary = None
         self.llm_fallback = None
         
@@ -75,7 +81,7 @@ class RAGPipeline:
             try:
                 logger.info("🔷 Initialisation LLM Principal : OpenAI Standard")
                 self.llm_primary = ChatOpenAI(
-                    model=os.getenv("OPENAI_MODEL_NAME", "gpt-4o"),
+                    model=settings.OPENAI_MODEL_NAME,
                     api_key=openai_api_key,
                     temperature=0
                 )
@@ -87,9 +93,9 @@ class RAGPipeline:
         if deepseek_api_key:
             try:
                 llm_deepseek = ChatOpenAI(
-                    model=os.getenv("DEEPSEEK_MODEL_NAME", "deepseek-chat"),
+                    model=settings.DEEPSEEK_MODEL_NAME,
                     api_key=deepseek_api_key,
-                    base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+                    base_url=settings.DEEPSEEK_BASE_URL,
                     temperature=0
                 )
                 
@@ -137,9 +143,7 @@ class RAGPipeline:
     def _get_realtime_waqi_doc(self, question: str):
         """Récupère les données WAQI temps réel si la question concerne la qualité de l'air."""
         question_lower = question.lower()
-        keywords = ["qualité de l'air", "pollution", "waqi", "aqi", "air quality", "indice", "air"]
-        
-        if not any(k in question_lower for k in keywords):
+        if not any(k in question_lower for k in self.AIR_QUALITY_KEYWORDS):
             return None
             
         db = SessionLocal()
@@ -196,16 +200,13 @@ class RAGPipeline:
             logger.info(f"❓ Question originale : {question}")
             
             # Détection d'intention simple (avant reformulation pour ne pas perdre l'intention)
-            summary_keywords = ["résume", "resume", "synthèse", "synthese", "resumer", "résumer", "synthetiser", "synthétiser", "summary", "summarize"]
-            is_summary = any(keyword in question.lower() for keyword in summary_keywords)
-            
-            # 1. Reformulation (Désactivée pour performance DeepSeek)
-            # Le modèle DeepSeek est assez intelligent pour comprendre sans reformulation
-            # 1. Reformulation (Désactivée pour performance)
-            # reformulated_question = self.reformulate_question(question)
-            reformulated_question = question # On utilise la question directe
-            
-            # 2. Récupération des documents (Retrieval) avec la question ORIGINALE
+            is_summary = any(keyword in question.lower() for keyword in self.SUMMARY_KEYWORDS)
+
+            # 1. Reformulation désactivée pour la performance : la question est utilisée telle quelle.
+            #    (Pour la réactiver : reformulated_question = self.reformulate_question(question))
+            reformulated_question = question
+
+            # 2. Récupération des documents (Retrieval)
             logger.info(f"🔍 Recherche vectorielle avec : '{reformulated_question}'")
             
             # Utilisation directe du vectorstore pour récupérer les scores de similarité
@@ -215,8 +216,8 @@ class RAGPipeline:
                 docs_and_scores = self.retriever.vectorstore.similarity_search_with_score(reformulated_question, k=k_val)
                 
                 # Séparation des docs et des scores
-                docs = [doc for doc, score in docs_and_scores]
-                scores = [score for doc, score in docs_and_scores]
+                docs = [doc for doc, _ in docs_and_scores]
+                scores = [score for _, score in docs_and_scores]
                 
                 # Calcul de la moyenne des scores (L2 Distance : Plus bas = Meilleur)
                 if scores:
@@ -231,12 +232,11 @@ class RAGPipeline:
                 logger.warning("⚠️ Impossible de récupérer les scores (retriever non standard). Utilisation de invoke().")
                 docs = self.retriever.invoke(reformulated_question)
             
-            # --- AJOUT: Injection de données temps réel ---
+            # Injection prioritaire des données temps réel (WAQI)
             realtime_doc = self._get_realtime_waqi_doc(question)
             if realtime_doc:
-                logger.info(f"⚡ Donnée temps réel injectée en priorité")
+                logger.info("⚡ Donnée temps réel injectée en priorité")
                 docs.insert(0, realtime_doc)
-            # ----------------------------------------------
             
             # 3. Sélection du prompt et génération
             if is_summary:
@@ -269,9 +269,9 @@ class RAGPipeline:
                             logger.info("✅ Réponse générée par le LLM de secours.")
                         except Exception as e_fallback:
                             logger.error(f"❌ Erreur du LLM de secours : {e_fallback}")
-                            raise e_fallback # Si le fallback échoue aussi, on remonte l'erreur
+                            raise  # Si le fallback échoue aussi, on remonte l'erreur
                     else:
-                        raise e_main
+                        raise
             
             # Gestion du format de réponse
             answer = response

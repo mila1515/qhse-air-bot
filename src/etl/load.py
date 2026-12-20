@@ -1,7 +1,7 @@
 import pandas as pd
 from pathlib import Path
 from sqlalchemy.orm import Session
-from src.db.session import SessionLocal, engine, Base
+from src.db.session import Base, SessionLocal, engine
 from src.db.models import ArticleCodeTravail, GuideINRS, AccidentARIA, MesureWAQI
 from src.monitoring.logger import logger
 from src.monitoring.metrics import record_processed_rows, record_etl_success, update_aqi_gauge
@@ -18,7 +18,8 @@ class DataLoader:
     def load_code_travail(self):
         """Charge les articles Code du Travail"""
         input_file = self.processed_dir / "code_travail_cleaned.csv"
-        if not input_file.exists(): return
+        if not input_file.exists():
+            return
 
         logger.info("💾 Chargement Code du Travail en BDD...")
         df = pd.read_csv(input_file)
@@ -52,7 +53,8 @@ class DataLoader:
     def load_inrs(self):
         """Charge les guides INRS"""
         input_file = self.processed_dir / "inrs_cleaned.csv"
-        if not input_file.exists(): return
+        if not input_file.exists():
+            return
 
         logger.info("💾 Chargement INRS en BDD...")
         df = pd.read_csv(input_file)
@@ -83,18 +85,14 @@ class DataLoader:
     def load_aria(self):
         """Charge les accidents ARIA"""
         input_file = self.processed_dir / "aria_cleaned.csv"
-        if not input_file.exists(): return
+        if not input_file.exists():
+            return
 
         logger.info("💾 Chargement ARIA en BDD (Cela peut prendre un peu de temps)...")
         df = pd.read_csv(input_file)
         
-        # Pour ARIA, on ne charge que les nouveaux pour éviter les doublons massifs
-        # (Simplification: On vide et recharge ou on vérifie juste les derniers ?)
-        # Ici stratégie simple: on insère tout en batch, idéalement il faudrait une clé unique (numéro_aria)
-        # Mais le CSV Aria est parfois sale. On va supposer que 'url' ou une combinaison est unique
-        # Pour l'instant, on insert massivement les 100 derniers pour l'exemple pour ne pas saturer
-        
-        # On prend les 1000 plus récents pour la démo
+        # TODO: pas de clé unique (numéro ARIA) -> chaque exécution réinsère les mêmes lignes.
+        # On limite aux 1000 plus récents (le CSV est trié par date décroissante au transform).
         df_recent = df.head(1000) 
         
         objects = []
@@ -126,7 +124,8 @@ class DataLoader:
     def load_waqi(self):
         """Charge les données WAQI"""
         input_file = self.processed_dir / "waqi_cleaned.csv"
-        if not input_file.exists(): return
+        if not input_file.exists():
+            return
 
         logger.info("💾 Chargement WAQI en BDD...")
         df = pd.read_csv(input_file)
@@ -168,16 +167,23 @@ class DataLoader:
         logger.info(f"✅ WAQI: {len(objects)} relevés insérés")
         record_processed_rows('waqi', 'load', len(objects))
 
+    def load_all(self):
+        """Charge toutes les sources."""
+        self.load_code_travail()
+        self.load_inrs()
+        self.load_waqi()
+        self.load_aria()
+
     def close(self):
         self.db.close()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
 if __name__ == "__main__":
-    loader = DataLoader()
-    try:
-        loader.load_code_travail() # Correction nom méthode
-        loader.load_inrs()
-        loader.load_waqi()
-        loader.load_aria()
-        record_etl_success() # Métrique succès global
-    finally:
-        loader.close()
+    with DataLoader() as loader:
+        loader.load_all()
+    record_etl_success()

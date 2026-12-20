@@ -55,12 +55,8 @@ def run_pipeline():
     # --- Étape 3 : Chargement ---
     try:
         logger.info("💾 [ETL] Démarrage du CHARGEMENT (Load)...")
-        loader = DataLoader()
-        loader.load_code_travail()
-        loader.load_inrs()
-        loader.load_waqi()
-        loader.load_aria()
-        loader.close()
+        with DataLoader() as loader:
+            loader.load_all()
         record_etl_success()
         logger.info("✅ [ETL] CHARGEMENT terminé.")
     except Exception as e:

@@ -1,9 +1,10 @@
-import time
-import schedule
-import sys
 import os
+import sys
+import time
 
-# Ajout du chemin racine
+import schedule
+
+# Permet de lancer `python src/scheduler.py` depuis la racine du projet
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.etl.pipeline import run_pipeline
@@ -24,17 +25,22 @@ def ingestion_job():
     except Exception as e:
         logger.error(f"❌ [SCHEDULER] Erreur lors de l'exécution de l'ingestion RAG : {e}")
 
-# Planification ETL à 10:00
-schedule.every().day.at("10:00").do(etl_job)
+ETL_TIME = "10:00"
+INGESTION_TIME = "10:30"  # après l'ETL, pour indexer les données fraîches
 
-# Planification Ingestion RAG à 10:30
-schedule.every().day.at("10:30").do(ingestion_job)
 
-logger.info("⏳ Scheduler démarré.")
-logger.info("   - Pipeline ETL : tous les jours à 10:00")
-logger.info("   - Ingestion RAG : tous les jours à 10:30")
+def main():
+    schedule.every().day.at(ETL_TIME).do(etl_job)
+    schedule.every().day.at(INGESTION_TIME).do(ingestion_job)
 
-# Boucle infinie pour maintenir le script en vie
-while True:
-    schedule.run_pending()
-    time.sleep(60)
+    logger.info("⏳ Scheduler démarré.")
+    logger.info(f"   - Pipeline ETL : tous les jours à {ETL_TIME}")
+    logger.info(f"   - Ingestion RAG : tous les jours à {INGESTION_TIME}")
+
+    while True:
+        schedule.run_pending()
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()

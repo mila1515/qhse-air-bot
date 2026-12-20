@@ -227,7 +227,6 @@ projectdetails.md
 
 # Logs
 logs/
-*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -245,6 +244,7 @@ src/data_monitoring/reports/
 # Data files
 *.csv
 *.json
+!grafana/dashboards/*.json
 *.xlsx
 *.parquet
 
@@ -269,6 +269,4 @@ Thumbs.db
 # Documentation
 RAPPORT_*.md
 RECOMMANDATIONS_SOUTENANCE.md
-projectdetails.md
-MONITORING.md
 

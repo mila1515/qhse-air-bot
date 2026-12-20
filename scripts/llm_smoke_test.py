@@ -1,10 +1,9 @@
 import os
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
-from src.monitoring.logger import logger
 
 
-def test_connection():
+def check_connections():
     print("\n🔍 TEST DES CONNEXIONS LLM\n" + "=" * 40)
     load_dotenv()
 
@@ -49,3 +48,6 @@ def test_connection():
 
     print("\n" + "=" * 40 + "\n")
 
+
+if __name__ == "__main__":
+    check_connections()

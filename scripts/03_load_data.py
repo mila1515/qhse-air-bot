@@ -4,7 +4,6 @@ Utilise le module src.etl.load
 """
 
 import sys
-import io
 from pathlib import Path
 
 # Ajout du dossier racine au path pour les imports
@@ -26,16 +25,10 @@ def main():
     logger.info("🚀 Démarrage du script de chargement (Load)...")
     
     try:
-        loader = DataLoader()
-        
-        # Exécution des chargements
-        loader.load_code_travail()
-        loader.load_inrs()
-        loader.load_waqi()
-        loader.load_aria()
-        
+        with DataLoader() as loader:
+            loader.load_all()
+
         record_etl_success()
-        loader.close()
         logger.info("🎉 Chargement terminé avec succès !")
         
     except Exception as e:

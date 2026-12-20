@@ -1,6 +1,7 @@
-from pydantic import BaseModel, ConfigDict
-from typing import Optional, List, Union
-from datetime import datetime, date
+from datetime import date, datetime
+from typing import Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field
 
 # --- Schémas pour la documentation API (Swagger/OpenAPI) ---
 
@@ -129,4 +130,4 @@ class ChatQuery(BaseModel):
 class ChatResponse(BaseModel):
     question: str
     answer: str
-    timestamp: datetime = datetime.now()
+    timestamp: datetime = Field(default_factory=datetime.now)

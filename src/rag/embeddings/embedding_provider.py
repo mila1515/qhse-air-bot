@@ -1,10 +1,7 @@
-import os
 from langchain_openai import OpenAIEmbeddings
 from langchain_huggingface import HuggingFaceEmbeddings
-from src.monitoring.logger import logger
 from src.config import get_settings
-
-settings = get_settings()
+from src.monitoring.logger import logger
 
 def get_embeddings():
     """
@@ -15,10 +12,11 @@ def get_embeddings():
     2. Si la clé API est absente ou invalide, bascule sur HuggingFaceEmbeddings (gratuit, local).
     
     Retourne :
-        Une instance d'embeddings (OpenAIEmbeddings ou HuggingFaceEmbeddings).
+        Un tuple (embeddings, mode) où mode vaut "openai" ou "local".
     """
-    openai_api_key = os.getenv("OPENAI_API_KEY")
-    forced_provider = os.getenv("RAG_EMBEDDING_PROVIDER", "").lower()
+    settings = get_settings()
+    openai_api_key = settings.OPENAI_API_KEY
+    forced_provider = settings.RAG_EMBEDDING_PROVIDER.lower()
 
     if forced_provider != "local" and openai_api_key:
         try:
@@ -35,6 +33,8 @@ def get_embeddings():
         except Exception as e:
             logger.warning(f"⚠️ Échec de l'initialisation OpenAI malgré la présence de la clé : {e}")
             logger.info("🔄 Basculement automatique vers le mode LOCAL.")
+    elif forced_provider == "local":
+        logger.info("⚙️ RAG_EMBEDDING_PROVIDER=local : embeddings locaux forcés.")
     else:
         logger.warning("🚫 Aucune clé OPENAI_API_KEY trouvée dans l'environnement.")
         logger.info("🔄 Basculement automatique vers le mode LOCAL.")
@@ -51,4 +51,4 @@ def get_embeddings():
         
     except Exception as e:
         logger.critical(f"❌ Erreur critique : Impossible d'initialiser les embeddings locaux : {e}")
-        raise e
+        raise
