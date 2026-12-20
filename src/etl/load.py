@@ -1,19 +1,39 @@
-import pandas as pd
 from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+from src.db.models import AccidentARIA, ArticleCodeTravail, GuideINRS, MesureWAQI
 from src.db.session import Base, SessionLocal, engine
-from src.db.models import ArticleCodeTravail, GuideINRS, AccidentARIA, MesureWAQI
 from src.monitoring.logger import logger
 from src.monitoring.metrics import record_processed_rows, record_etl_success, update_aqi_gauge
 
+# Nombre d'accidents ARIA chargés (les plus récents : le CSV est trié par date décroissante)
+ARIA_MAX_ROWS = 1000
+
+
+def clean_text(value, max_len: Optional[int] = None) -> Optional[str]:
+    """Convertit une cellule pandas en texte : NaN/vide -> None (et non la chaîne "nan")."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() == "nan":
+        return None
+    return text[:max_len] if max_len else text
+
+
 class DataLoader:
     """Charge les données transformées en base de données"""
-    
-    def __init__(self):
-        self.processed_dir = Path("data/processed")
-        # Création des tables si elles n'existent pas
-        Base.metadata.create_all(bind=engine)
-        self.db: Session = SessionLocal()
+
+    def __init__(self, db: Optional[Session] = None, processed_dir: Path = Path("data/processed")):
+        self.processed_dir = processed_dir
+        if db is None:
+            # Création des tables si elles n'existent pas
+            Base.metadata.create_all(bind=engine)
+            db = SessionLocal()
+        self.db: Session = db
 
     def load_code_travail(self):
         """Charge les articles Code du Travail"""
@@ -83,43 +103,69 @@ class DataLoader:
         record_processed_rows('inrs', 'load', count)
 
     def load_aria(self):
-        """Charge les accidents ARIA"""
+        """
+        Charge les accidents ARIA les plus récents.
+        Dédoublonnage sur l'URL de la fiche ARIA (unique par accident) : seuls les
+        accidents absents de la base sont insérés, l'ETL peut donc tourner tous les jours.
+        """
         input_file = self.processed_dir / "aria_cleaned.csv"
         if not input_file.exists():
             return
 
-        logger.info("💾 Chargement ARIA en BDD (Cela peut prendre un peu de temps)...")
-        df = pd.read_csv(input_file)
-        
-        # TODO: pas de clé unique (numéro ARIA) -> chaque exécution réinsère les mêmes lignes.
-        # On limite aux 1000 plus récents (le CSV est trié par date décroissante au transform).
-        df_recent = df.head(1000) 
-        
+        logger.info("💾 Chargement ARIA en BDD...")
+        df = pd.read_csv(input_file, nrows=ARIA_MAX_ROWS, low_memory=False)
+
+        urls = {u for u in (clean_text(v) for v in df.get("url", [])) if u}
+        existing_urls = {
+            url for (url,) in self.db.query(AccidentARIA.url).filter(AccidentARIA.url.in_(urls))
+        } if urls else set()
+
         objects = []
-        for _, row in df_recent.iterrows():
-            # Gestion des dates
-            date_evt = pd.to_datetime(row['date_event'], errors='coerce')
-            if pd.isna(date_evt):
-                date_evt = None
-            
+        skipped_no_url = 0
+        for _, row in df.iterrows():
+            url = clean_text(row.get("url"))
+            if url is None:
+                skipped_no_url += 1
+                continue
+            if url in existing_urls:
+                continue
+            existing_urls.add(url)  # évite aussi les doublons à l'intérieur du fichier
+
+            date_evt = pd.to_datetime(row.get("date_event"), errors="coerce")
             objects.append(AccidentARIA(
-                date_event=date_evt,
-                commune=str(row.get('commune', ''))[:255],
-                departement=str(row.get('departement', row.get('départment', '')))[:50],
-                type_accident=str(row.get('type_accident', row.get('type_daccident', '')))[:255],
-                matieres=str(row.get('matieres', row.get('matières', ''))),
-                contenu=str(row.get('contenu', '')),
-                causes=str(row.get('causes_profondes', '')),
-                url=str(row.get('url', '')),
-                processed_at=pd.to_datetime(row['processed_at'])
+                date_event=None if pd.isna(date_evt) else date_evt.date(),
+                commune=clean_text(row.get("commune"), 255),
+                departement=clean_text(row.get("departement"), 50),
+                type_accident=clean_text(row.get("type_accident"), 255),
+                matieres=clean_text(row.get("matieres")),
+                contenu=clean_text(row.get("contenu")) or "",
+                causes=clean_text(row.get("causes_profondes")),
+                url=url,
+                processed_at=pd.to_datetime(row["processed_at"]),
             ))
-            
-        # Bulk insert est plus rapide
-        # Attention: pour la prod, gérer les doublons
-        self.db.bulk_save_objects(objects)
+
+        if skipped_no_url:
+            logger.warning(f"⚠️ ARIA: {skipped_no_url} lignes ignorées (URL manquante, dédoublonnage impossible)")
+
+        self.db.add_all(objects)
         self.db.commit()
-        logger.info(f"✅ ARIA: {len(objects)} accidents insérés (Batch)")
+        logger.info(f"✅ ARIA: {len(objects)} nouveaux accidents insérés ({len(df) - len(objects)} déjà présents ou ignorés)")
         record_processed_rows('aria', 'load', len(objects))
+
+    def remove_aria_duplicates(self) -> int:
+        """
+        Supprime les doublons ARIA déjà en base (même URL), en gardant la ligne la plus ancienne.
+        Corrige les données insérées avant le dédoublonnage. Retourne le nombre de lignes supprimées.
+        """
+        keep_ids = select(func.min(AccidentARIA.id)).group_by(AccidentARIA.url).scalar_subquery()
+        deleted = (
+            self.db.query(AccidentARIA)
+            .filter(AccidentARIA.url.isnot(None), AccidentARIA.id.not_in(keep_ids))
+            .delete(synchronize_session=False)
+        )
+        self.db.commit()
+        logger.info(f"🧹 ARIA: {deleted} doublons supprimés")
+        return deleted
 
     def load_waqi(self):
         """Charge les données WAQI"""

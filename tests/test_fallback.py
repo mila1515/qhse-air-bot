@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import MagicMock, patch
 from src.rag.pipeline.rag_chain import RAGPipeline
-from src.monitoring.metrics import RAG_FALLBACK_COUNT
 
 class TestRAGFallback(unittest.TestCase):
 
