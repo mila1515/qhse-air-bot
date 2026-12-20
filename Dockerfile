@@ -14,8 +14,11 @@ RUN apt-get update && apt-get install -y \
 # Copier requirements.txt
 COPY requirements.txt .
 
-# Installer dépendances Python
+# Installer torch en version CPU AVANT le reste : sinon sentence-transformers
+# tire la version GPU (CUDA), plusieurs Go inutiles ici (embeddings sur CPU).
+ARG TORCH_VERSION=2.16.0
 RUN pip install --upgrade pip && \
+    pip install --no-cache-dir torch==${TORCH_VERSION} --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir -r requirements.txt
 
 # Copier le code source

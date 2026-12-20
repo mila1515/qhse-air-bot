@@ -7,6 +7,14 @@ on:
     branches: [ "main", "dev" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Annule le run précédent de la même branche s'il est encore en cours
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   PYTHON_VERSION: "3.11"
   IMAGE_NAME: "qhse-air-bot"
@@ -16,9 +24,9 @@ jobs:
     name: Linting (Flake8)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install Flake8
@@ -56,21 +64,26 @@ jobs:
       RAG_EMBEDDING_PROVIDER: local
       WAQI_API_TOKEN: dummy_token
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest httpx pytest-asyncio bandit safety
+          # torch CPU (même version que le Dockerfile) pour éviter de télécharger la version CUDA
+          pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-dev.txt
       - name: Security Check Bandit
         run: bandit -r src/
         continue-on-error: true
-      - name: Security Check Safety
-        run: safety check
+      - name: Dependency vulnerability audit (pip-audit)
+        run: pip-audit -r requirements.txt
         continue-on-error: true
       - name: Run test suite
         run: pytest tests/
@@ -82,11 +95,11 @@ jobs:
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
+        uses: docker/setup-buildx-action@v4
       - name: Build image for scanning
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -94,7 +107,8 @@ jobs:
           load: true
           tags: ${{ env.IMAGE_NAME }}:ci-${{ github.sha }}
       - name: Scan Docker image with Trivy
-        uses: aquasecurity/trivy-action@0.20.0
+        # Épinglé sur le commit du tag v0.36.0 (un tag peut être déplacé, pas un SHA)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:ci-${{ github.sha }}
           format: table
@@ -103,13 +117,13 @@ jobs:
         continue-on-error: true
       - name: Login to DockerHub
         if: github.event_name != 'pull_request' && env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v2
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Build and push multi-tag image
         if: github.event_name != 'pull_request' && env.DOCKERHUB_USERNAME != ''
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile
@@ -125,7 +139,7 @@ jobs:
     timeout-minutes: 20
     environment: staging
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Prepare .env for staging
         run: |
           echo "POSTGRES_DB=qhse_db" >> .env
@@ -153,7 +167,7 @@ jobs:
       - name: Wait for frontend to be ready
         run: |
           for i in {1..12}; do
-             if curl -sSf http://localhost:8501/ > /dev/null; then
+            if curl -sSf http://localhost:8501/ > /dev/null; then
               exit 0
             fi
             sleep 5
@@ -177,9 +191,13 @@ jobs:
 
   notify:
     name: Notify
-    needs: [deploy-production]
+    needs: [lint, tests-and-security, build-and-scan, deploy-staging, deploy-production]
     runs-on: ubuntu-latest
     if: always()
     steps:
       - name: Notify team
-        run: echo "Pipeline finished for ${GITHUB_REF} with status ${GITHUB_JOB}"
+        run: |
+          echo "Pipeline finished for ${GITHUB_REF}"
+          echo "lint=${{ needs.lint.result }} tests=${{ needs.tests-and-security.result }}"
+          echo "build=${{ needs.build-and-scan.result }} staging=${{ needs.deploy-staging.result }}"
+          echo "production=${{ needs.deploy-production.result }}"

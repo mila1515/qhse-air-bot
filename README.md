@@ -140,8 +140,11 @@ python src/rag/main.py --query "Quelles sont les procédures en cas d'incendie ?
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt   # dépendances de l'app + outils de test/lint
 pytest
 ```
+
+`requirements.txt` contient uniquement les dépendances de production (versions figées), installées dans l'image Docker.
 
 ---
 
