@@ -2,21 +2,22 @@
 # Outils de dev / tests / CI : requirements-dev.txt
 
 # Data Collection & Processing
-requests==2.32.5
+requests==2.34.2
 pandas==2.3.3
-python-dotenv==1.2.1
+python-dotenv==1.2.4
 beautifulsoup4==4.14.3
 
 # API & Server
-fastapi==0.128.0
+fastapi==0.168.4
+starlette==1.11.2  # dépendance de fastapi, figée pour les correctifs de sécurité
 uvicorn==0.40.0
-python-multipart==0.0.21
+python-multipart==0.0.37
 pydantic==2.12.5
-pydantic-settings==2.12.0
+pydantic-settings==2.16.4
 httpx==0.28.1
 
 # Frontend
-streamlit==1.53.1
+streamlit==1.54.0
 watchdog==6.0.0
 extra-streamlit-components==0.1.81
 
@@ -31,7 +32,7 @@ bcrypt==4.0.1  # passlib 1.7.4 est incompatible avec bcrypt >= 4.1
 
 # Monitoring & Scheduling
 prometheus-client==0.24.1
-prometheus-fastapi-instrumentator==7.1.0
+prometheus-fastapi-instrumentator==8.1.1
 loguru==0.7.3
 evidently==0.7.20  # même version que le service Evidently UI (src/data_monitoring/Dockerfile)
 schedule==1.2.2
@@ -44,5 +45,5 @@ langchain-openai==0.1.9
 langchain-huggingface==0.0.3
 langchain-text-splitters==0.2.4
 faiss-cpu==1.13.2
-sentence-transformers==5.2.0
-pypdf==6.6.0
+sentence-transformers==5.7.0
+pypdf==6.21.4
