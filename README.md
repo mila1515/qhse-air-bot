@@ -130,6 +130,7 @@ python src/rag/main.py --query "Quelles sont les procédures en cas d'incendie ?
 
 ## Sécurité et bonnes pratiques
 
+- Authentification par token JWT (HS256, avec expiration) et mots de passe hachés avec bcrypt
 - Gestion des secrets via `.env` (non versionné)
 - Aucune clé API exposée dans le code
 - Logs structurés, avec attention à la non-exposition de données sensibles
